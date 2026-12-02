@@ -13,9 +13,15 @@ from .projects_common import calculate_project_progress
 @public_router.get("/public-tracking/{token_or_code}")
 @public_router.get("/public-tracking/{token_or_code}/")
 def get_public_project_tracking(token_or_code: str, db: Session = Depends(get_db)):
-    # Buscar por token seguro o código de proyecto
+    clean_token = (token_or_code or "").strip()
+    if not clean_token:
+        raise HTTPException(status_code=404, detail="Proyecto o enlace de seguimiento no encontrado.")
+
+    # Buscar EXCLUSIVAMENTE por tracking_token criptográfico no nulo ni vacío (Anti-IDOR)
     proj = db.query(Project).filter(
-        (Project.tracking_token == token_or_code) | (Project.code == token_or_code),
+        Project.tracking_token.isnot(None),
+        Project.tracking_token != "",
+        Project.tracking_token == clean_token,
         Project.is_active == True
     ).first()
     

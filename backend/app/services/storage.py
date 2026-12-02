@@ -112,7 +112,7 @@ class R2StorageService:
                 mime = "application/pdf" if filename.lower().endswith(".pdf") else "image/jpeg"
                 return f"data:{mime};base64,{b64_str}", f"db_{filename}"
             except Exception:
-                return f"/uploads/{filename}", f"local_{filename}"
+                return f"/api/v1/files/{filename}", f"local_{filename}"
 
     @classmethod
     def get_file_url(cls, key_or_url: str) -> Optional[str]:
@@ -124,11 +124,11 @@ class R2StorageService:
         if key_or_url.startswith("data:") or ("X-Amz-Signature" in key_or_url and "X-Amz-Expires" in key_or_url):
             return key_or_url
         
-        # Si es una ruta local en uploads/ y el archivo existe en disco, devolver data URL para resiliencia absoluta
-        if key_or_url.startswith("/uploads/"):
+        # Si es una ruta local en uploads/ o /api/v1/files/ y el archivo existe en disco, devolver data URL para resiliencia absoluta
+        if key_or_url.startswith(("/uploads/", "/api/v1/files/")):
             try:
                 from app.core.config import settings
-                local_fname = key_or_url.replace("/uploads/", "")
+                local_fname = key_or_url.replace("/uploads/", "").replace("/api/v1/files/", "")
                 local_fpath = os.path.join(settings.UPLOAD_DIR, local_fname)
                 if os.path.exists(local_fpath):
                     with open(local_fpath, "rb") as f_in:

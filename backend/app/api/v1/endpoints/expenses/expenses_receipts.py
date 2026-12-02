@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.models.models import Expense
 from app.services.storage import R2StorageService
 from app.api.deps import get_current_active_user
+from app.core.file_security import read_and_validate_file
 
 router = APIRouter(dependencies=[Depends(get_current_active_user)])
 
@@ -37,8 +38,8 @@ async def upload_expense_receipt(
     if not exp:
         raise HTTPException(status_code=404, detail="Gasto no encontrado.")
     
-    contents = await file.read()
-    ext = file.filename.split(".")[-1] if "." in file.filename else "jpg"
+    contents = await read_and_validate_file(file)
+    ext = file.filename.split(".")[-1] if (file.filename and "." in file.filename) else "jpg"
     unique_name = f"receipt_{expense_id}_{uuid.uuid4().hex[:8]}.{ext}"
     
     image_url, _ = R2StorageService.upload_receipt_image(contents, unique_name)

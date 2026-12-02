@@ -17,13 +17,8 @@ _is_prod = (
 
 if _is_prod:
     if not _configured_key:
-        render_seed = os.getenv("RENDER_SERVICE_ID") or os.getenv("DATABASE_URL")
-        if render_seed:
-            SECRET_KEY = hashlib.sha256(f"DALOR_PROD_JWT_SALT_{render_seed}".encode()).hexdigest()
-        else:
-            raise RuntimeError("CRITICAL DEVSECOPS AUDIT ERROR: 'JWT_SECRET_KEY' must be configured in production.")
-    else:
-        SECRET_KEY = _configured_key
+        raise RuntimeError("CRITICAL DEVSECOPS AUDIT ERROR: 'JWT_SECRET_KEY' must be configured in production.")
+    SECRET_KEY = _configured_key
 else:
     SECRET_KEY = _configured_key or "DALOR_DEV_LAB_SECRET_KEY_LOCAL_ONLY"
 

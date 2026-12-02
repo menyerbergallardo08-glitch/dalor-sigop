@@ -23,8 +23,18 @@ function resolveReceiptUrl(path) {
     if (path.startsWith('data:') || path.startsWith('blob:') || path.startsWith('http://') || path.startsWith('https://')) {
         return path;
     }
-    const backendBase = (window.API_BASE || window.location.origin).replace(/\/api\/v1\/?$/, '');
-    return path.startsWith('/') ? (backendBase + path) : (backendBase + '/' + path);
+    const apiBase = (window.API_BASE || (window.location.origin + '/api/v1')).replace(/\/+$/, '');
+    const backendBase = apiBase.replace(/\/api\/v1\/?$/, '');
+    const token = sessionStorage.getItem('dalor_token') || localStorage.getItem('dalor_token') || window.authToken || '';
+    let normalizedPath = path.startsWith('/') ? path : ('/' + path);
+    if (normalizedPath.startsWith('/uploads/')) {
+        normalizedPath = '/api/v1/files/' + normalizedPath.replace(/^\/uploads\//, '');
+    }
+    let full = backendBase + normalizedPath;
+    if (normalizedPath.startsWith('/api/v1/files/') && token && !full.includes('token=')) {
+        full += (full.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token);
+    }
+    return full;
 }
 window.resolveReceiptUrl = resolveReceiptUrl;
 window.viewReceiptImageById = function(expId) {

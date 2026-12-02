@@ -223,12 +223,11 @@ async def global_exception_handler(request, exc):
         content={"detail": f"Error del servidor: {str(exc)}", "error_type": type(exc).__name__}
     )
 
-# Rutas de Frontend y Uploads
+# Rutas de Frontend y Uploads (UPLOAD_DIR privado; servido únicamente vía /api/v1/files autenticado)
 ROOT_PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 FRONTEND_V2_DIST = os.path.join(ROOT_PROJECT_DIR, "frontend_v2", "dist")
 FRONTEND_DIR = FRONTEND_V2_DIST if os.path.exists(FRONTEND_V2_DIST) else os.path.join(ROOT_PROJECT_DIR, "frontend")
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 # Incluir Rutas de API
 app.include_router(api_router, prefix=settings.API_V1_STR)
@@ -360,11 +359,15 @@ if os.path.exists(FRONTEND_DIR):
     @app.get("/{full_path:path}")
     @app.head("/{full_path:path}")
     def serve_spa_fallback(full_path: str):
-        if full_path.startswith("api/"):
-            raise HTTPException(status_code=404, detail="API route not found")
-        target_file = os.path.join(FRONTEND_DIR, full_path)
-        if os.path.exists(target_file) and os.path.isfile(target_file):
+        norm_path = (full_path or "").replace("\\", "/").lstrip("/")
+        if norm_path == "api" or norm_path.startswith("api/") or norm_path == "uploads" or norm_path.startswith("uploads/"):
+            raise HTTPException(status_code=404, detail="Route not found")
+        if any(seg.startswith(".") or seg == ".." for seg in norm_path.split("/") if seg):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        base_front = os.path.realpath(FRONTEND_DIR)
+        target_file = os.path.realpath(os.path.join(base_front, norm_path))
+        if os.path.commonpath([base_front, target_file]) == base_front and target_file != base_front and os.path.isfile(target_file):
             return FileResponse(target_file, headers=NO_CACHE_HEADERS)
-        if full_path.startswith("assets/") or full_path.endswith((".js", ".css", ".map", ".ico", ".png", ".jpg", ".jpeg", ".svg", ".woff", ".woff2", ".json", ".webmanifest")):
+        if norm_path.startswith("assets/") or norm_path.endswith((".js", ".css", ".map", ".ico", ".png", ".jpg", ".jpeg", ".svg", ".woff", ".woff2", ".json", ".webmanifest")):
             raise HTTPException(status_code=404, detail="Static asset not found")
         return FileResponse(os.path.join(FRONTEND_DIR, "index.html"), headers=NO_CACHE_HEADERS)

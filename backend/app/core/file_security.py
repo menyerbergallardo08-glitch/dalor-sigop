@@ -16,6 +16,22 @@ ALLOWED_DOCUMENT_MIME_TYPES: Set[str] = ALLOWED_IMAGE_MIME_TYPES | {
     "application/pdf"
 }
 
+def _matches_magic_bytes(data: bytes, content_type: str) -> bool:
+    """Verifica que los magic bytes reales coincidan con el MIME declarado y permitido."""
+    ct = (content_type or "").lower().strip()
+    if ct == "application/pdf":
+        return data.startswith(b"%PDF-")
+    if ct in ("image/jpeg", "image/jpg"):
+        return data.startswith(b"\xff\xd8\xff")
+    if ct == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ct == "image/webp":
+        return len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    if ct in ("image/heic", "image/heif"):
+        return len(data) >= 12 and data[4:8] == b"ftyp"
+    return False
+
+
 async def read_and_validate_file(
     file: UploadFile,
     max_bytes: int = MAX_FILE_SIZE_BYTES,
@@ -56,4 +72,11 @@ async def read_and_validate_file(
             detail="El archivo proporcionado está vacío."
         )
 
-    return bytes(contents)
+    raw_bytes = bytes(contents)
+    if not _matches_magic_bytes(raw_bytes, content_type):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Contenido binario del archivo no coincide con un formato permitido."
+        )
+
+    return raw_bytes

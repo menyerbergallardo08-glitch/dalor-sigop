@@ -167,8 +167,7 @@ async function restoreBackup(filename) {
 
 async function downloadBackup(filename) {
     try {
-        const token = sessionStorage.getItem('dalor_token') || localStorage.getItem('dalor_token') || window.authToken || '';
-        const url = `${API_BASE}/maintenance/backups/download/${filename}?token=${encodeURIComponent(token)}`;
+        const url = `${API_BASE}/maintenance/backups/download/${encodeURIComponent(filename)}`;
         const res = await authFetch(url);
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));

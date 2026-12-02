@@ -216,3 +216,23 @@ def test_46_jwt_secret_key_missing_in_prod_raises_runtime_error(monkeypatch):
 
     # Restaurar módulo al entorno normal de pruebas
     importlib.reload(sec_mod)
+
+
+def test_53_jwt_query_param_rejected_and_tracking_link_unaffected(client, director_token, auth_headers, db_session):
+    """Confirma que ?token= en query string es rechazado (401) mientras Bearer header y /public-tracking siguen 200."""
+    import secrets
+    from app.models.models import Project
+
+    # 1) JWT en query string sin header Authorization -> 401
+    r_q = client.get(f"/api/v1/projects/?token={director_token}")
+    assert r_q.status_code == 401
+
+    # 2) JWT en header Authorization: Bearer -> 200
+    r_h = client.get("/api/v1/projects/", headers=auth_headers)
+    assert r_h.status_code == 200
+
+    # 3) Link público de seguimiento por tracking_token sigue intacto -> 200
+    proj = db_session.query(Project).filter(Project.is_active == True, Project.tracking_token.isnot(None), Project.tracking_token != "").first()
+    if proj:
+        r_trk = client.get(f"/api/v1/projects/public-tracking/{proj.tracking_token}")
+        assert r_trk.status_code == 200

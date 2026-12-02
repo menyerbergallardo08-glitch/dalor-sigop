@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, status, Header, Query
+from fastapi import Depends, HTTPException, status, Header
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import decode_access_token
@@ -8,7 +8,6 @@ from typing import Optional, List, Union
 
 def get_current_user(
     authorization: Optional[str] = Header(None),
-    token_query: Optional[str] = Query(None, alias="token"),
     db: Session = Depends(get_db)
 ) -> User:
     token = None
@@ -22,13 +21,11 @@ def get_current_user(
                 detail="Formato de autenticación inválido. Debe ser 'Bearer <token>'.",
                 headers={"WWW-Authenticate": "Bearer"}
             )
-    elif token_query:
-        token = token_query.strip()
 
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="No autenticado. Token de acceso requerido en encabezado Authorization o parámetro token.",
+            detail="No autenticado. Token de acceso requerido en encabezado Authorization.",
             headers={"WWW-Authenticate": "Bearer"}
         )
     payload = decode_access_token(token)

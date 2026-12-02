@@ -28,6 +28,43 @@ import asyncio
 import threading
 import requests
 
+def run_daily_alerts_cycle(db) -> bool:
+    """Ejecuta un ciclo de verificación y envío automático de alertas por correo."""
+    from datetime import timedelta
+    from app.services.alert_service import AlertService
+    from app.models.models import AuditLog
+
+    sched = AlertService.get_email_schedule_settings(db)
+    if not sched.get("enabled", True):
+        return False
+
+    interval_hours = max(1, int(sched.get("interval_hours", 24) or 24))
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=max(1, interval_hours - 1))
+    already_sent = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.module == "alertas_sistema",
+            AuditLog.action == "envio_automatico_correo",
+            AuditLog.created_at >= cutoff,
+        )
+        .first()
+    )
+    if not already_sent:
+        alerts = AlertService.collect_system_alerts(db)
+        if alerts.get("total_count", 0) > 0:
+            res = AlertService.send_alerts_email(db)
+            if res.get("sent"):
+                db.add(AuditLog(
+                    username="sistema_auto",
+                    module="alertas_sistema",
+                    action="envio_automatico_correo",
+                    details=f"Alertas enviadas automáticamente ({alerts['total_count']}): {res.get('message')}",
+                ))
+                db.commit()
+                return True
+    return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 1. Inicialización y sincronización de Base de Datos
@@ -88,10 +125,8 @@ async def lifespan(app: FastAPI):
     # 4. Worker Automático Diario de Alertas por Correo (CxC, Gastos, Flota)
     def daily_alerts_email_worker():
         import time
-        from datetime import timedelta
         from app.core.database import SessionLocal
         from app.services.alert_service import AlertService
-        from app.models.models import AuditLog
 
         time.sleep(150)
         while True:
@@ -100,31 +135,7 @@ async def lifespan(app: FastAPI):
                 if cfg.get("configured"):
                     db = SessionLocal()
                     try:
-                        sched = AlertService.get_email_schedule_settings(db)
-                        if sched.get("enabled", True):
-                            interval_hours = max(1, int(sched.get("interval_hours", 24) or 24))
-                            cutoff = datetime.utcnow() - timedelta(hours=max(1, interval_hours - 1))
-                        already_sent = (
-                            db.query(AuditLog)
-                            .filter(
-                                AuditLog.module == "alertas_sistema",
-                                AuditLog.action == "envio_automatico_correo",
-                                AuditLog.created_at >= cutoff,
-                            )
-                            .first()
-                        )
-                        if not already_sent:
-                            alerts = AlertService.collect_system_alerts(db)
-                            if alerts.get("total_count", 0) > 0:
-                                res = AlertService.send_alerts_email(db)
-                                if res.get("sent"):
-                                    db.add(AuditLog(
-                                        username="sistema_auto",
-                                        module="alertas_sistema",
-                                        action="envio_automatico_correo",
-                                        details=f"Alertas enviadas automáticamente ({alerts['total_count']}): {res.get('message')}",
-                                    ))
-                                    db.commit()
+                        run_daily_alerts_cycle(db)
                     finally:
                         db.close()
             except Exception as e_al:

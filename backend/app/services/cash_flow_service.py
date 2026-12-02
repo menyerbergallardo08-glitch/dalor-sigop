@@ -6,7 +6,7 @@ arbitraje cambiario multi-divisa y proyección de la matriz de liquidez a 12 mes
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import func, text
+from sqlalchemy import func, text, case
 from fastapi import HTTPException
 
 from app.models.models import (
@@ -15,6 +15,7 @@ from app.models.models import (
     AccountReceivable,
     AccountPayable,
     Expense,
+    ExpenseCategory,
     PartnerWithdrawal,
     FixedExpenseSetting,
     AuditLog,
@@ -51,29 +52,21 @@ class CashFlowService:
             except Exception:
                 pass
 
-        # 1. Cuentas por Cobrar (CxC Clientes) - Eager load client to eliminate N+1 in alerts
-        r_q = db.query(AccountReceivable).options(joinedload(AccountReceivable.client))
+        # 1. Cuentas por Cobrar (CxC Clientes) - Agregación nativa SQL (sin .all() en memoria)
+        r_agg_q = db.query(
+            func.coalesce(func.sum(AccountReceivable.amount_usd), 0.0),
+            func.coalesce(func.sum(AccountReceivable.balance_usd), 0.0),
+            func.coalesce(func.sum(AccountReceivable.paid_amount_usd), 0.0),
+        )
         if df:
-            r_q = r_q.filter(AccountReceivable.issue_date >= df)
+            r_agg_q = r_agg_q.filter(AccountReceivable.issue_date >= df)
         if dt:
-            r_q = r_q.filter(AccountReceivable.issue_date <= dt)
-        r_query = r_q.all()
+            r_agg_q = r_agg_q.filter(AccountReceivable.issue_date <= dt)
+        r_agg_row = r_agg_q.first() or (0.0, 0.0, 0.0)
 
-        # Agregación nativa delegada al motor SQL para máxima velocidad y ahorro de RAM
-        r_sum_q = db.query(func.coalesce(func.sum(AccountReceivable.amount_usd), 0.0))
-        r_bal_q = db.query(func.coalesce(func.sum(AccountReceivable.balance_usd), 0.0))
-        r_paid_q = db.query(func.coalesce(func.sum(AccountReceivable.paid_amount_usd), 0.0))
-        if df:
-            r_sum_q = r_sum_q.filter(AccountReceivable.issue_date >= df)
-            r_bal_q = r_bal_q.filter(AccountReceivable.issue_date >= df)
-            r_paid_q = r_paid_q.filter(AccountReceivable.issue_date >= df)
-        if dt:
-            r_sum_q = r_sum_q.filter(AccountReceivable.issue_date <= dt)
-            r_bal_q = r_bal_q.filter(AccountReceivable.issue_date <= dt)
-            r_paid_q = r_paid_q.filter(AccountReceivable.issue_date <= dt)
-
-        total_invoiced_cxc = float(r_sum_q.scalar() or 0.0)
-        pending_cxc = float(r_bal_q.scalar() or 0.0)
+        total_invoiced_cxc = float(r_agg_row[0] or 0.0)
+        pending_cxc = float(r_agg_row[1] or 0.0)
+        total_paid_cxc_all = float(r_agg_row[2] or 0.0)
 
         acc_filter_obj = db.query(FinancialAccount).filter(FinancialAccount.id == account_id).first() if account_id else None
         acc_name_tag = acc_filter_obj.name if acc_filter_obj else None
@@ -92,27 +85,33 @@ class CashFlowService:
         if df or dt or account_id:
             total_collected_cxc = float(pay_cxc_sum.scalar() or 0.0)
         else:
-            total_collected_cxc = float(r_paid_q.scalar() or 0.0)
+            total_collected_cxc = total_paid_cxc_all
 
-        # 2. Cuentas por Pagar (CxP Proveedores) - Agregación nativa SQL
-        p_q = db.query(AccountPayable)
+        # 2. Cuentas por Pagar (CxP Proveedores) - Agregación nativa SQL (sin .all() en memoria)
+        p_agg_q = db.query(
+            func.coalesce(func.sum(AccountPayable.amount_usd), 0.0),
+            func.coalesce(func.sum(AccountPayable.balance_usd), 0.0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (AccountPayable.is_withholding_applied == True, func.coalesce(AccountPayable.tax_withholding_usd, 0.0)),
+                        else_=0.0,
+                    )
+                ),
+                0.0,
+            ),
+            func.coalesce(func.sum(AccountPayable.islr_withholding_usd), 0.0),
+        )
         if df:
-            p_q = p_q.filter(AccountPayable.issue_date >= df)
+            p_agg_q = p_agg_q.filter(AccountPayable.issue_date >= df)
         if dt:
-            p_q = p_q.filter(AccountPayable.issue_date <= dt)
-        p_query = p_q.all()
+            p_agg_q = p_agg_q.filter(AccountPayable.issue_date <= dt)
+        p_agg_row = p_agg_q.first() or (0.0, 0.0, 0.0, 0.0)
 
-        p_sum_q = db.query(func.coalesce(func.sum(AccountPayable.amount_usd), 0.0))
-        p_bal_q = db.query(func.coalesce(func.sum(AccountPayable.balance_usd), 0.0))
-        if df:
-            p_sum_q = p_sum_q.filter(AccountPayable.issue_date >= df)
-            p_bal_q = p_bal_q.filter(AccountPayable.issue_date >= df)
-        if dt:
-            p_sum_q = p_sum_q.filter(AccountPayable.issue_date <= dt)
-            p_bal_q = p_bal_q.filter(AccountPayable.issue_date <= dt)
-
-        total_invoiced_cxp = float(p_sum_q.scalar() or 0.0)
-        pending_cxp = float(p_bal_q.scalar() or 0.0)
+        total_invoiced_cxp = float(p_agg_row[0] or 0.0)
+        pending_cxp = float(p_agg_row[1] or 0.0)
+        total_withheld_iva = float(p_agg_row[2] or 0.0)
+        total_withheld_islr = float(p_agg_row[3] or 0.0)
 
         pay_cxp_sum = db.query(func.coalesce(func.sum(FinancialPayment.amount_usd), 0.0)).filter(
             FinancialPayment.payable_id.isnot(None),
@@ -131,41 +130,33 @@ class CashFlowService:
         cxp_bank_outflows = float(pay_cxp_sum.scalar() or 0.0)
         total_paid_cxp = cxp_bank_outflows
 
-        # 3. Gastos Directos y de Oficina
-        exp_sum_q = db.query(func.coalesce(func.sum(Expense.amount_usd), 0.0)).filter(Expense.status == "aprobado")
-        if df:
-            exp_sum_q = exp_sum_q.filter(Expense.expense_date >= df)
-        if dt:
-            exp_sum_q = exp_sum_q.filter(Expense.expense_date <= dt)
-        if account_id:
-            exp_sum_q = exp_sum_q.filter(Expense.financial_account_id == account_id)
-        total_direct_expenses = float(exp_sum_q.scalar() or 0.0)
-
-        exp_q = db.query(Expense).filter(Expense.status == "aprobado")
-        if df:
-            exp_q = exp_q.filter(Expense.expense_date >= df)
-        if dt:
-            exp_q = exp_q.filter(Expense.expense_date <= dt)
-        if account_id:
-            exp_q = exp_q.filter(Expense.financial_account_id == account_id)
+        # 3. Gastos Directos y de Oficina - Agregación nativa SQL (sin .all() en memoria)
         projects_meta = db.query(Project).options(joinedload(Project.client)).filter(Project.is_active == True).all()
         partner_project_ids = {
             p.id for p in projects_meta
             if (getattr(p, "owner_scope", None) or "empresa").lower() == "socio"
         }
 
-        all_expenses = exp_q.all()
-        company_expenses = [
-            e for e in all_expenses
-            if (getattr(e, "expense_type", "") or "") != "retiro_socio" and e.project_id not in partner_project_ids
-        ]
-        partner_expenses = [
-            e for e in all_expenses
-            if (getattr(e, "expense_type", "") or "") == "retiro_socio" or e.project_id in partner_project_ids
-        ]
-        total_company_expenses = sum(e.amount_usd for e in company_expenses)
-        total_partner_expenses = sum(e.amount_usd for e in partner_expenses)
-        total_direct_expenses = sum(e.amount_usd for e in all_expenses)
+        is_partner_exp_cond = (
+            (Expense.expense_type == "retiro_socio") | (Expense.project_id.in_(partner_project_ids))
+            if partner_project_ids
+            else (Expense.expense_type == "retiro_socio")
+        )
+        exp_agg_q = db.query(
+            func.coalesce(func.sum(Expense.amount_usd), 0.0),
+            func.coalesce(func.sum(case((is_partner_exp_cond, Expense.amount_usd), else_=0.0)), 0.0),
+        ).filter(Expense.status == "aprobado")
+        if df:
+            exp_agg_q = exp_agg_q.filter(Expense.expense_date >= df)
+        if dt:
+            exp_agg_q = exp_agg_q.filter(Expense.expense_date <= dt)
+        if account_id:
+            exp_agg_q = exp_agg_q.filter(Expense.financial_account_id == account_id)
+        exp_agg_row = exp_agg_q.first() or (0.0, 0.0)
+
+        total_direct_expenses = float(exp_agg_row[0] or 0.0)
+        total_partner_expenses = float(exp_agg_row[1] or 0.0)
+        total_company_expenses = float(total_direct_expenses - total_partner_expenses)
 
         all_accounts_meta = db.query(FinancialAccount).all()
         partner_account_ids = {
@@ -234,7 +225,6 @@ class CashFlowService:
             eff_direct_expenses = total_company_expenses
             eff_partner_withdrawals = 0.0
             eff_exchange_diff = net_exchange_diff
-            eff_expenses_for_pnl = company_expenses
         elif scope_mode_norm == "socio":
             eff_initial_balance = partner_initial_balance
             eff_collected_cxc = 0.0
@@ -242,7 +232,6 @@ class CashFlowService:
             eff_direct_expenses = total_partner_expenses
             eff_partner_withdrawals = total_partner_withdrawals
             eff_exchange_diff = 0.0
-            eff_expenses_for_pnl = partner_expenses
         else:
             eff_initial_balance = total_initial_balance
             eff_collected_cxc = total_collected_cxc
@@ -250,7 +239,6 @@ class CashFlowService:
             eff_direct_expenses = total_direct_expenses
             eff_partner_withdrawals = total_partner_withdrawals
             eff_exchange_diff = net_exchange_diff
-            eff_expenses_for_pnl = all_expenses
 
         net_operating_cash = eff_initial_balance + eff_collected_cxc - eff_paid_cxp - eff_direct_expenses - eff_partner_withdrawals + eff_exchange_diff
         net_company_only_cash = company_initial_balance + total_collected_cxc - cxp_bank_outflows - total_company_expenses + net_exchange_diff
@@ -262,28 +250,66 @@ class CashFlowService:
         # Cobertura de Gastos Fijos (Punto de Equilibrio del mes)
         fixed_overhead_covered_pct = min(100, round((net_accrual_profit / monthly_fixed_budget) * 100)) if monthly_fixed_budget > 0 and net_accrual_profit > 0 else 0
 
-        # 8. Estado de Resultados (P&L) Limpio Obra por Obra - Eager load client to eliminate N+1
+        # 8. Estado de Resultados (P&L) Limpio Obra por Obra - Agregaciones SQL GROUP BY (O(1) queries)
+        r_proj_q = db.query(
+            AccountReceivable.project_id,
+            func.coalesce(func.sum(AccountReceivable.amount_usd), 0.0),
+            func.coalesce(func.sum(AccountReceivable.paid_amount_usd), 0.0),
+        ).filter(AccountReceivable.project_id.isnot(None))
+        if df:
+            r_proj_q = r_proj_q.filter(AccountReceivable.issue_date >= df)
+        if dt:
+            r_proj_q = r_proj_q.filter(AccountReceivable.issue_date <= dt)
+        cxc_by_project = {
+            pid: (float(inv or 0.0), float(paid or 0.0))
+            for pid, inv, paid in r_proj_q.group_by(AccountReceivable.project_id).all()
+        }
+
+        exp_proj_q = db.query(
+            Expense.project_id,
+            func.coalesce(func.sum(Expense.amount_usd), 0.0),
+        ).filter(Expense.status == "aprobado", Expense.project_id.isnot(None))
+        if df:
+            exp_proj_q = exp_proj_q.filter(Expense.expense_date >= df)
+        if dt:
+            exp_proj_q = exp_proj_q.filter(Expense.expense_date <= dt)
+        if account_id:
+            exp_proj_q = exp_proj_q.filter(Expense.financial_account_id == account_id)
+        if scope_mode_norm == "empresa":
+            exp_proj_q = exp_proj_q.filter(~is_partner_exp_cond)
+        elif scope_mode_norm == "socio":
+            exp_proj_q = exp_proj_q.filter(is_partner_exp_cond)
+        exp_by_project = {
+            pid: float(amt or 0.0)
+            for pid, amt in exp_proj_q.group_by(Expense.project_id).all()
+        }
+
+        cxp_by_project: Dict[int, float] = {}
+        if scope_mode_norm != "socio":
+            p_proj_q = db.query(
+                AccountPayable.project_id,
+                func.coalesce(func.sum(AccountPayable.amount_usd), 0.0),
+            ).filter(AccountPayable.project_id.isnot(None))
+            if df:
+                p_proj_q = p_proj_q.filter(AccountPayable.issue_date >= df)
+            if dt:
+                p_proj_q = p_proj_q.filter(AccountPayable.issue_date <= dt)
+            cxp_by_project = {
+                pid: float(amt or 0.0)
+                for pid, amt in p_proj_q.group_by(AccountPayable.project_id).all()
+            }
+
         projects = projects_meta
         projects_pnl = []
         total_contracted = 0.0
 
         for proj in projects:
             total_contracted += proj.contract_amount_usd
-        
-            # Facturado y Cobrado del proyecto
-            proj_receivables = [r for r in r_query if r.project_id == proj.id]
-            p_invoiced = sum(r.amount_usd for r in proj_receivables)
-            p_collected = sum(r.paid_amount_usd for r in proj_receivables)
-        
-            # Costos Directos Limpios de la Obra (Gastos directos según ámbito + CxP de materiales imputables)
-            proj_expenses = [e for e in eff_expenses_for_pnl if e.project_id == proj.id]
-            p_exp_cost = sum(e.amount_usd for e in proj_expenses)
-        
-            proj_payables = [p for p in p_query if p.project_id == proj.id] if scope_mode_norm != "socio" else []
-            p_cxp_cost = sum(p.amount_usd for p in proj_payables)
-        
+            p_invoiced, p_collected = cxc_by_project.get(proj.id, (0.0, 0.0))
+            p_exp_cost = exp_by_project.get(proj.id, 0.0)
+            p_cxp_cost = cxp_by_project.get(proj.id, 0.0)
             total_p_cost = p_exp_cost + p_cxp_cost
-        
+
             # Ganancia neta del proyecto limpio
             p_revenue = p_invoiced if p_invoiced > 0 else proj.contract_amount_usd
             net_profit = p_revenue - total_p_cost
@@ -307,26 +333,48 @@ class CashFlowService:
                 "cpi_efficiency": cpi
             })
 
-        # 9. Alertas Financieras
+        # 9. Alertas Financieras - Solo filas vencidas filtradas en SQL
         alerts = []
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        for r in r_query:
-            if r.status != "cobrado_total" and r.due_date and r.due_date < now and r.balance_usd > 0:
-                alerts.append({
-                    "type": "cxc_overdue",
-                    "title": f"Factura {r.invoice_number} en Mora",
-                    "message": f"Cliente {r.client.name if r.client else 'General'} adeuda ${r.balance_usd:,.2f} vencida el {r.due_date.strftime('%d/%m/%Y') if r.due_date else 'S/F'}.",
-                    "level": "danger"
-                })
+        overdue_cxc_q = (
+            db.query(AccountReceivable)
+            .options(joinedload(AccountReceivable.client))
+            .filter(
+                AccountReceivable.status != "cobrado_total",
+                AccountReceivable.due_date.isnot(None),
+                AccountReceivable.due_date < now,
+                AccountReceivable.balance_usd > 0,
+            )
+        )
+        if df:
+            overdue_cxc_q = overdue_cxc_q.filter(AccountReceivable.issue_date >= df)
+        if dt:
+            overdue_cxc_q = overdue_cxc_q.filter(AccountReceivable.issue_date <= dt)
+        for r in overdue_cxc_q.all():
+            alerts.append({
+                "type": "cxc_overdue",
+                "title": f"Factura {r.invoice_number} en Mora",
+                "message": f"Cliente {r.client.name if r.client else 'General'} adeuda ${r.balance_usd:,.2f} vencida el {r.due_date.strftime('%d/%m/%Y') if r.due_date else 'S/F'}.",
+                "level": "danger"
+            })
 
-        for p in p_query:
-            if p.status != "pagado_total" and p.due_date and p.due_date < now and p.balance_usd > 0:
-                alerts.append({
-                    "type": "cxp_overdue",
-                    "title": f"Factura Proveedor {p.invoice_number} Vencida",
-                    "message": f"Deuda con {p.supplier_name} por ${p.balance_usd:,.2f} venció el {p.due_date.strftime('%d/%m/%Y') if p.due_date else 'S/F'}.",
-                    "level": "warning"
-                })
+        overdue_cxp_q = db.query(AccountPayable).filter(
+            AccountPayable.status != "pagado_total",
+            AccountPayable.due_date.isnot(None),
+            AccountPayable.due_date < now,
+            AccountPayable.balance_usd > 0,
+        )
+        if df:
+            overdue_cxp_q = overdue_cxp_q.filter(AccountPayable.issue_date >= df)
+        if dt:
+            overdue_cxp_q = overdue_cxp_q.filter(AccountPayable.issue_date <= dt)
+        for p in overdue_cxp_q.all():
+            alerts.append({
+                "type": "cxp_overdue",
+                "title": f"Factura Proveedor {p.invoice_number} Vencida",
+                "message": f"Deuda con {p.supplier_name} por ${p.balance_usd:,.2f} venció el {p.due_date.strftime('%d/%m/%Y') if p.due_date else 'S/F'}.",
+                "level": "warning"
+            })
 
         # Resumen de Retiros por Socio
         partners_summary = {}
@@ -335,11 +383,41 @@ class CashFlowService:
                 partners_summary[pw.partner_name] = 0.0
             partners_summary[pw.partner_name] += pw.amount_usd
 
-        # 9. Retenciones Fiscales (Pasivo Acumulado por Enterar al SENIAT)
-        total_withheld_iva = sum(p.tax_withholding_usd for p in p_query if p.is_withholding_applied and p.tax_withholding_usd)
-        total_withheld_islr = sum(p.islr_withholding_usd for p in p_query if p.islr_withholding_usd)
-        paid_seniat_iva = sum(e.amount_usd for e in all_expenses if e.category and 'seniat iva' in e.category.name.lower())
-        paid_seniat_islr = sum(e.amount_usd for e in all_expenses if e.category and 'seniat islr' in e.category.name.lower())
+        # 9. Retenciones Fiscales (Pasivo Acumulado por Enterar al SENIAT) - Agregación SQL con JOIN
+        seniat_paid_q = (
+            db.query(
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (func.lower(ExpenseCategory.name).like("%seniat iva%"), Expense.amount_usd),
+                            else_=0.0,
+                        )
+                    ),
+                    0.0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (func.lower(ExpenseCategory.name).like("%seniat islr%"), Expense.amount_usd),
+                            else_=0.0,
+                        )
+                    ),
+                    0.0,
+                ),
+            )
+            .join(ExpenseCategory, Expense.category_id == ExpenseCategory.id)
+            .filter(Expense.status == "aprobado")
+        )
+        if df:
+            seniat_paid_q = seniat_paid_q.filter(Expense.expense_date >= df)
+        if dt:
+            seniat_paid_q = seniat_paid_q.filter(Expense.expense_date <= dt)
+        if account_id:
+            seniat_paid_q = seniat_paid_q.filter(Expense.financial_account_id == account_id)
+        seniat_paid_row = seniat_paid_q.first() or (0.0, 0.0)
+
+        paid_seniat_iva = float(seniat_paid_row[0] or 0.0)
+        paid_seniat_islr = float(seniat_paid_row[1] or 0.0)
         pending_seniat_iva = max(0.0, round(total_withheld_iva - paid_seniat_iva, 2))
         pending_seniat_islr = max(0.0, round(total_withheld_islr - paid_seniat_islr, 2))
         total_pending_tax_withholdings = round(pending_seniat_iva + pending_seniat_islr, 2)

@@ -46,7 +46,12 @@ from .cxc_schemas import (
 router = APIRouter(dependencies=[Depends(get_current_active_user)])
 
 @router.post("/cxc/{receivable_id}/payment", dependencies=[Depends(require_roles(["director_general", "director", "administracion", "administrador_financiero", "tesoreria"]))])
-def record_cxc_payment(receivable_id: int, p_in: PaymentCreate, db: Session = Depends(get_db)):
+def record_cxc_payment(
+    receivable_id: int,
+    p_in: PaymentCreate,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user)
+):
     r = db.query(AccountReceivable).filter(AccountReceivable.id == receivable_id).with_for_update().first()
     if not r:
         raise HTTPException(status_code=404, detail="Factura no encontrada.")
@@ -236,7 +241,7 @@ def record_cxc_payment(receivable_id: int, p_in: PaymentCreate, db: Session = De
             r.status = "abono_parcial"
 
     db.add(AuditLog(
-        username="sistema_cxc",
+        username=current_user.username if current_user else "sistema_cxc",
         module="finanzas_cxc",
         action="registrar_cobro_cxc",
         details=(
@@ -257,7 +262,12 @@ def record_cxc_payment(receivable_id: int, p_in: PaymentCreate, db: Session = De
     }
 
 @router.post("/cxc/{receivable_id}/refund", dependencies=[Depends(require_roles(["director_general", "director", "administrador_financiero"]))])
-def process_client_refund(receivable_id: int, r_in: ClientRefundCreate, db: Session = Depends(get_db)):
+def process_client_refund(
+    receivable_id: int,
+    r_in: ClientRefundCreate,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user)
+):
     r = db.query(AccountReceivable).filter(AccountReceivable.id == receivable_id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Factura o cuenta por cobrar no encontrada.")
@@ -300,7 +310,7 @@ def process_client_refund(receivable_id: int, r_in: ClientRefundCreate, db: Sess
     r.notes = (r.notes or "") + f" | Reembolso de ${r_in.amount_usd:,.2f} USD procesado (Ref: {ref_num})."
     
     audit = AuditLog(
-        username="Finanzas",
+        username=current_user.username if current_user else "Finanzas",
         module="Finanzas / CxC",
         action="Emitir Reembolso de Saldo a Favor",
         details=f"Reembolso de ${r_in.amount_usd:,.2f} USD emitido para factura {r.invoice_number} ({r.client.name if r.client else 'Cliente'}). Ref: {ref_num}."
@@ -316,7 +326,12 @@ def process_client_refund(receivable_id: int, r_in: ClientRefundCreate, db: Sess
     }
 
 @router.post("/cxc/{receivable_id}/declare-bad-debt", dependencies=[Depends(require_roles(["director_general", "director", "administrador_financiero"]))])
-def declare_cxc_bad_debt(receivable_id: int, req: BadDebtRequest, db: Session = Depends(get_db)):
+def declare_cxc_bad_debt(
+    receivable_id: int,
+    req: BadDebtRequest,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user)
+):
     r = db.query(AccountReceivable).filter(AccountReceivable.id == receivable_id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Factura no encontrada.")
@@ -332,7 +347,7 @@ def declare_cxc_bad_debt(receivable_id: int, req: BadDebtRequest, db: Session = 
     r.status = "incobrable"
 
     audit = AuditLog(
-        username="Finanzas",
+        username=current_user.username if current_user else "Finanzas",
         module="Finanzas / CxC",
         action="Declarar Cartera Incobrable",
         details=f"Factura {r.invoice_number} ({r.client.name if r.client else 'Cliente'}) castigada por ${amount_written_off:,.2f} USD. Motivo: {req.reason}. Notas: {req.notes or 'N/A'}"
@@ -351,7 +366,12 @@ def declare_cxc_bad_debt(receivable_id: int, req: BadDebtRequest, db: Session = 
 
 
 @router.post("/cxc/{receivable_id}/write-off", dependencies=[Depends(require_roles(["director_general", "director", "administrador_financiero"]))])
-def write_off_bad_debt(receivable_id: int, w_in: BadDebtWriteOff, db: Session = Depends(get_db)):
+def write_off_bad_debt(
+    receivable_id: int,
+    w_in: BadDebtWriteOff,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user)
+):
     try:
         rec = db.query(AccountReceivable).filter(AccountReceivable.id == receivable_id).first()
         if not rec:
@@ -372,7 +392,7 @@ def write_off_bad_debt(receivable_id: int, w_in: BadDebtWriteOff, db: Session = 
 
         # Si está vinculada a un proyecto, registrar auditoría
         audit = AuditLog(
-            username="administracion",
+            username=current_user.username if current_user else "administracion",
             module="finanzas_cxc",
             action="castigo_cartera_incobrable",
             details=f"Castigo de cartera por ${castigo_amount:.2f} en factura [{rec.invoice_number}] de '{rec.client.name if rec.client else 'General'}'. Motivo: {w_in.reason}"

@@ -17,7 +17,12 @@ from app.api.deps import get_current_active_user
 router = APIRouter(dependencies=[Depends(get_current_active_user)])
 
 @router.post("/{asset_id}/record-service")
-def record_asset_service(asset_id: int, req: ServiceRecordCreate, db: Session = Depends(get_db)):
+def record_asset_service(
+    asset_id: int,
+    req: ServiceRecordCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     asset = db.query(Asset).filter(Asset.id == asset_id).first()
     if not asset:
         raise HTTPException(status_code=404, detail="Vehículo/Activo no encontrado.")
@@ -89,7 +94,7 @@ def record_asset_service(asset_id: int, req: ServiceRecordCreate, db: Session = 
     db.add(srv)
 
     log = AuditLog(
-        username="almacen",
+        username=current_user.username,
         module="activos",
         action="mantenimiento_activo",
         details=f"Servicio de {req.service_type} para {asset.asset_code}. Lectura: {reading_val} {unit_lbl}. Costo: ${req.cost_usd:,.2f}. Gasto contable generado: {'SÍ' if created_exp_id else 'NO'}"
@@ -106,7 +111,12 @@ def record_asset_service(asset_id: int, req: ServiceRecordCreate, db: Session = 
 
 
 @router.put("/services/{service_id}")
-def update_asset_service(service_id: int, req: ServiceRecordUpdate, db: Session = Depends(get_db)):
+def update_asset_service(
+    service_id: int,
+    req: ServiceRecordUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     srv = db.query(AssetService).filter(AssetService.id == service_id).first()
     if not srv:
         raise HTTPException(status_code=404, detail="Registro de servicio no encontrado.")
@@ -201,7 +211,7 @@ def update_asset_service(service_id: int, req: ServiceRecordUpdate, db: Session 
         srv.created_expense = False
 
     log = AuditLog(
-        username="almacen",
+        username=current_user.username,
         module="activos",
         action="editar_servicio",
         details=f"Servicio #{srv.id} actualizado para {asset.asset_code}. Tipo: {srv.service_type}. Costo: ${srv.cost_usd:,.2f}"
@@ -217,7 +227,13 @@ class AdminAuthServiceDelete(BaseModel):
 
 @router.delete("/services/{service_id}")
 @router.post("/services/{service_id}/delete")
-def delete_asset_service(service_id: int, req: Optional[AdminAuthServiceDelete] = None, admin_password: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def delete_asset_service(
+    service_id: int,
+    req: Optional[AdminAuthServiceDelete] = None,
+    admin_password: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     pwd = (req.admin_password if req else None) or admin_password
     reason = (req.reason if req else None) or "Eliminación de servicio en bitácora"
 
@@ -256,7 +272,7 @@ def delete_asset_service(service_id: int, req: Optional[AdminAuthServiceDelete] 
         f"Motivo: {reason}. Gasto en Tesorería revertido: {'SÍ' if exp_deleted else 'NO'}."
     )
     log = AuditLog(
-        username="director",
+        username=current_user.username,
         module="activos",
         action="eliminar_servicio_activo",
         details=audit_detail

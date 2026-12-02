@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from typing import Optional
 
 from app.core.database import get_db
-from app.models.models import Material, MaterialMovement
+from app.models.models import Material, MaterialMovement, User
 from app.services.inventory_excel_service import InventoryExcelService
 from .materials_common import MaterialCreate, MaterialUpdate
 
@@ -216,7 +216,12 @@ def create_material(m_in: MaterialCreate, db: Session = Depends(get_db)):
 
 
 @router.put("/{material_id}")
-def update_material_item(material_id: int, req: MaterialUpdate, db: Session = Depends(get_db)):
+def update_material_item(
+    material_id: int,
+    req: MaterialUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     mat = db.query(Material).filter(Material.id == material_id).first()
     if not mat:
         raise HTTPException(status_code=404, detail="Material no encontrado.")
@@ -288,7 +293,7 @@ def update_material_item(material_id: int, req: MaterialUpdate, db: Session = De
 
     if is_sensitive_change:
         db.add(AuditLog(
-            username="director_general",
+            username=current_user.username,
             module="almacen",
             action="rectificar_kardex_precio",
             details=f"Modificación autorizada en [{mat.code}] {mat.name}: Costo ${old_cost} -> ${mat.unit_cost_usd}, Stock {old_stock} -> {mat.stock_quantity}"

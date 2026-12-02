@@ -23,7 +23,11 @@ def list_roles(db: Session = Depends(get_db)):
     } for r in roles]
 
 @router.post("/roles", dependencies=[Depends(require_roles(["director_general"]))])
-def create_role(role_in: RoleCreate, db: Session = Depends(get_db)):
+def create_role(
+    role_in: RoleCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     clean_name = re.sub(r'[^a-zA-Z0-9_]', '_', role_in.name.strip().lower())
     existing = db.query(Role).filter(Role.name == clean_name).first()
     if existing:
@@ -41,7 +45,7 @@ def create_role(role_in: RoleCreate, db: Session = Depends(get_db)):
     db.refresh(new_role)
 
     audit = AuditLog(
-        username="director_general",
+        username=current_user.username,
         module="mantenimiento",
         action="crear_rol",
         details=f"Rol de seguridad '{new_role.display_name}' ({new_role.name}) creado"
@@ -52,7 +56,12 @@ def create_role(role_in: RoleCreate, db: Session = Depends(get_db)):
     return {"success": True, "message": f"Rol '{new_role.display_name}' creado con éxito.", "id": new_role.id}
 
 @router.put("/roles/{role_id}", dependencies=[Depends(require_roles(["director_general"]))])
-def update_role(role_id: int, role_in: RoleUpdate, db: Session = Depends(get_db)):
+def update_role(
+    role_id: int,
+    role_in: RoleUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
         raise HTTPException(status_code=404, detail="Rol no encontrado.")
@@ -71,7 +80,7 @@ def update_role(role_id: int, role_in: RoleUpdate, db: Session = Depends(get_db)
     db.commit()
 
     audit = AuditLog(
-        username="director_general",
+        username=current_user.username,
         module="mantenimiento",
         action="actualizar_rol",
         details=f"Rol '{role.display_name}' ({role.name}) actualizado y sincronizado a sus usuarios"
@@ -82,7 +91,11 @@ def update_role(role_id: int, role_in: RoleUpdate, db: Session = Depends(get_db)
     return {"success": True, "message": f"Rol '{role.display_name}' actualizado y sincronizado con éxito."}
 
 @router.delete("/roles/{role_id}", dependencies=[Depends(require_roles(["director_general"]))])
-def delete_role(role_id: int, db: Session = Depends(get_db)):
+def delete_role(
+    role_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     role = db.query(Role).filter(Role.id == role_id).first()
     if not role:
         raise HTTPException(status_code=404, detail="Rol no encontrado.")
@@ -98,7 +111,7 @@ def delete_role(role_id: int, db: Session = Depends(get_db)):
     db.commit()
 
     audit = AuditLog(
-        username="director_general",
+        username=current_user.username,
         module="mantenimiento",
         action="eliminar_rol",
         details=f"Rol '{name}' eliminado"

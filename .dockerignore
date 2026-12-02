@@ -24,20 +24,25 @@ cloudflared.exe
 
 # Bases de datos locales SQLite y temporales WAL
 *.db
+*.db.*
 *.db-shm
 *.db-wal
-*.sqlite
-*.sqlite3
+*.sqlite*
 dalor_sigop.db
 dalor_sigop.db-shm
 dalor_sigop.db-wal
 
-# Respaldos y dumps locales
+# Respaldos, dumps, uploads locales y pruebas
 backups/
+backend/uploads/
+backend/scratch/
 frontend_snapshot_backup/
+temp_*.png
+test_ticket.jpg
 
 # Codigo legacy y entornos alternos
 frontend/app.legacy.js
+node_modules/
 frontend_v2/node_modules/
 frontend_v2/src/
 frontend_v2/public/
@@ -48,9 +53,11 @@ frontend_v2/vite.config.js
 # frontend_v2/dist/ es NECESARIO para el build de Docker - NO excluir
 scratch/
 
-# Python cache y entornos virtuales
+# Python cache, pytest y entornos virtuales
+.pytest_cache/
 __pycache__/
 *.py[cod]
 *.class
 venv/
 .env
+.env.*

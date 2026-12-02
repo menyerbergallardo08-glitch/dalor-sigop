@@ -23,9 +23,16 @@ COPY frontend/logo_dalor.jpg ./frontend_v2/dist/logo_dalor.jpg
 
 WORKDIR /app/backend
 
+# Crear usuario sin privilegios y asignar propiedad sobre /app
+RUN adduser --disabled-password --gecos "" appuser \
+    && mkdir -p /app/backend/uploads /app/backend/app/backups \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
 # Exponer puertos
 EXPOSE 8000 10000
 
-# Iniciar servidor Uvicorn con 1 worker optimizado para evitar colisiones de hilos de background y ahorrar RAM en Render
-CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1
+# Iniciar servidor Uvicorn en formato exec con 1 worker para manejo limpio de SIGTERM y evitar colisión de hilos daemon
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
 

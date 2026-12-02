@@ -326,7 +326,11 @@ def get_unbilled_warehouse_entries(db: Session = Depends(get_db)):
     return unbilled
 
 @router.post("/cxp")
-def create_payable(p_in: PayableCreate, db: Session = Depends(get_db)):
+def create_payable(
+    p_in: PayableCreate,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user),
+):
     # --------------------------------------------------------------------------
     # REGLA DE AUDITORÍA: AMARRE OBLIGATORIO DE COMPRAS DE MERCANCÍA / CONSUMIBLES
     # --------------------------------------------------------------------------
@@ -539,7 +543,7 @@ def create_payable(p_in: PayableCreate, db: Session = Depends(get_db)):
 
     # Auditoría
     audit = AuditLog(
-        username="Finanzas",
+        username=current_user.username,
         module="cuentas_por_pagar",
         action="crear_cuenta_por_pagar",
         details=f"Factura/Nota {new_p.invoice_number} de '{new_p.supplier_name}' registrada por ${new_p.amount_usd:.2f} USD. Modalidad: {doc}. Comprobante: {voucher_num or 'N/A'}."
@@ -561,7 +565,12 @@ def create_payable(p_in: PayableCreate, db: Session = Depends(get_db)):
 # ─── COMPROBANTES DE RETENCIÓN SENIAT & MUNICIPALES (MODULARIZADO EN ./financial/financial_vouchers.py) ────
 
 @router.put("/cxp/{payable_id}")
-def update_payable(payable_id: int, p_in: PayableUpdate, db: Session = Depends(get_db)):
+def update_payable(
+    payable_id: int,
+    p_in: PayableUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user),
+):
     p = db.query(AccountPayable).filter(AccountPayable.id == payable_id).with_for_update().first()
     if not p:
         raise HTTPException(status_code=404, detail="Cuenta por pagar no encontrada.")
@@ -651,7 +660,7 @@ def update_payable(payable_id: int, p_in: PayableUpdate, db: Session = Depends(g
     p.status = "pagado_total" if p.balance_usd <= 0.01 else "pendiente"
 
     audit = AuditLog(
-        username="Finanzas",
+        username=current_user.username,
         module="cuentas_por_pagar",
         action="modificar_cuenta_por_pagar",
         details=f"Factura {p.invoice_number} modificada. Nuevo saldo: ${p.balance_usd:.2f} USD."
@@ -662,7 +671,11 @@ def update_payable(payable_id: int, p_in: PayableUpdate, db: Session = Depends(g
     return {"success": True, "message": "Factura actualizada exitosamente.", "id": p.id, "balance_usd": p.balance_usd}
 
 @router.delete("/cxp/{payable_id}")
-def delete_payable(payable_id: int, db: Session = Depends(get_db)):
+def delete_payable(
+    payable_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user),
+):
     p = db.query(AccountPayable).filter(AccountPayable.id == payable_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Cuenta por pagar no encontrada.")
@@ -678,7 +691,7 @@ def delete_payable(payable_id: int, db: Session = Depends(get_db)):
     db.delete(p)
 
     audit = AuditLog(
-        username="Finanzas",
+        username=current_user.username,
         module="cuentas_por_pagar",
         action="anular_cuenta_por_pagar",
         details=f"Cuenta por pagar {inv_num} de '{supp}' fue anulada y eliminada del sistema."
@@ -688,7 +701,12 @@ def delete_payable(payable_id: int, db: Session = Depends(get_db)):
     return {"success": True, "message": f"Factura {inv_num} eliminada y anulada con éxito."}
 
 @router.post("/cxp/{payable_id}/payment")
-def record_cxp_payment(payable_id: int, p_in: PaymentCreate, db: Session = Depends(get_db)):
+def record_cxp_payment(
+    payable_id: int,
+    p_in: PaymentCreate,
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(get_current_active_user),
+):
     p = db.query(AccountPayable).filter(AccountPayable.id == payable_id).with_for_update().first()
     if not p:
         raise HTTPException(status_code=404, detail="Deuda no encontrada.")
@@ -736,7 +754,7 @@ def record_cxp_payment(payable_id: int, p_in: PaymentCreate, db: Session = Depen
         p.status = "abono_parcial"
 
     audit = AuditLog(
-        username="Finanzas",
+        username=current_user.username,
         module="cuentas_por_pagar",
         action="registrar_pago_cxp",
         details=f"Abono de ${p_in.amount_usd:.2f} USD a '{p.supplier_name}' (Factura {p.invoice_number}) desde cuenta '{b_acc}'. Ref: {ref_clean}. Nuevo Saldo: ${p.balance_usd:.2f} USD."

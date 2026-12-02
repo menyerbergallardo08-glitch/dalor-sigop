@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.core.database import get_db
-from app.models.models import Expense, ExpenseCategory, Project, Asset, Personnel, AuditLog
+from app.models.models import Expense, ExpenseCategory, Project, Asset, Personnel, AuditLog, User
 from app.schemas.schemas import ExpenseCreate, ExpenseOut
 from .expenses_common import BatchExpenseRow, ManualExpenseCreate
 from app.api.deps import get_current_active_user
@@ -66,7 +66,11 @@ def get_expenses(
     return ordered_query.all()
 
 @router.post("/import-batch")
-def import_batch_expenses(rows: List[BatchExpenseRow], db: Session = Depends(get_db)):
+def import_batch_expenses(
+    rows: List[BatchExpenseRow],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     created_count = 0
     errors = []
 
@@ -101,7 +105,7 @@ def import_batch_expenses(rows: List[BatchExpenseRow], db: Session = Depends(get
     db.commit()
 
     audit = AuditLog(
-        username="admin",
+        username=current_user.username,
         module="importador_gastos",
         action="carga_masiva_excel",
         details=f"Importación masiva completada: {created_count} registros creados con éxito."

@@ -16,6 +16,7 @@ from app.models.models import (
     Asset,
     Personnel,
     ResourceAssignmentHistory,
+    User,
 )
 from app.services.bcv_scraper import BCVScraperService
 from .materials_common import RequisitionDispatchCreate
@@ -412,7 +413,8 @@ class RequisitionCancelRequest(BaseModel):
 def cancel_project_requisition(
     req_id: int,
     cancel_in: RequisitionCancelRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ):
     from app.models.models import AuditLog
     req_item = db.query(ProjectMaterialRequisition).filter(ProjectMaterialRequisition.id == req_id).first()
@@ -452,7 +454,7 @@ def cancel_project_requisition(
 
     # Registrar auditoría
     audit = AuditLog(
-        username="almacen",
+        username=current_user.username,
         module="requisiciones",
         action="abortar_requisicion",
         details=f"Requisición #{req_item.id} ([{req_item.material_code}] {req_item.material_name}) abortada/cancelada para obra {proj.code if proj else 'S/P'}. Motivo: {reason_str}"

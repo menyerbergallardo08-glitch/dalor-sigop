@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.models import Expense, ExpenseCategory, PartnerWithdrawal, AuditLog
+from app.models.models import Expense, ExpenseCategory, PartnerWithdrawal, AuditLog, User
 from .expenses_common import ExpenseValidationInput
 from app.api.deps import get_current_active_user
 
@@ -55,7 +55,8 @@ def get_pending_inbox(db: Session = Depends(get_db)):
 def validate_and_impute_expense(
     expense_id: int,
     val_in: ExpenseValidationInput,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ):
     """
     La encargada de administración valida la foto e imputa el gasto formalmente.
@@ -144,7 +145,7 @@ def validate_and_impute_expense(
     db.commit()
 
     audit = AuditLog(
-        username="administracion",
+        username=current_user.username,
         module="gastos",
         action="validar_imputar_gasto",
         details=f"Comprobante #{exp.id} validado e imputado a '{exp.expense_type}' por ${exp.amount_usd:.2f}"
@@ -162,7 +163,8 @@ def validate_and_impute_expense(
 def reject_pending_expense(
     expense_id: int,
     reason: Optional[str] = Query("Rechazado por Administración"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ):
     exp = db.query(Expense).filter(Expense.id == expense_id).first()
     if not exp:
@@ -174,7 +176,7 @@ def reject_pending_expense(
     db.commit()
 
     audit = AuditLog(
-        username="administracion",
+        username=current_user.username,
         module="gastos",
         action="rechazar_gasto",
         details=f"Comprobante #{exp.id} rechazado. Motivo: {reason}"

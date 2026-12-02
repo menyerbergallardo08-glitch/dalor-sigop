@@ -36,7 +36,11 @@ def list_dispatch_guides(db: Session = Depends(get_db)):
     } for h in histories]
 
 @router.post("/dispatch-guides/create")
-def create_dispatch_guide(guide_in: DispatchGuideCreate, db: Session = Depends(get_db)):
+def create_dispatch_guide(
+    guide_in: DispatchGuideCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     try:
         proj = db.query(Project).filter(Project.id == guide_in.project_id).first() if guide_in.project_id else None
         proj_id = proj.id if proj else None
@@ -98,7 +102,7 @@ def create_dispatch_guide(guide_in: DispatchGuideCreate, db: Session = Depends(g
         db.commit()
 
         audit = AuditLog(
-            username="almacen",
+            username=current_user.username,
             module="recursos_obra",
             action="emitir_guia_traslado",
             details=f"Guía de Traslado {guide_number} emitida con {len(guide_in.items)} equipos para '{proj_label}' (Costo Logístico: ${total_logistics_usd:.2f})"

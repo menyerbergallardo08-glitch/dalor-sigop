@@ -24,11 +24,14 @@ try:
 except ImportError:
     PYTESSERACT_AVAILABLE = False
 
-# Intentar importar Google Generative AI para Gemini Vision
+# Intentar importar Google GenAI SDK oficial para Gemini Vision
 try:
-    import google.generativeai as genai
+    from google import genai
+    from google.genai import types
     GENAI_AVAILABLE = True
 except ImportError:
+    genai = None
+    types = None
     GENAI_AVAILABLE = False
 
 class OCRReceiptParser:
@@ -67,48 +70,65 @@ class OCRReceiptParser:
     @staticmethod
     def call_gemini_vision(payload: dict, candidate_models: list, timeout: int = 8) -> Optional[str]:
         tiers = OCRReceiptParser.get_gemini_key_tiers()
-        if not tiers:
+        if not tiers or not GENAI_AVAILABLE:
             return None
 
-        import urllib.request
-        import urllib.error
-        import json
+        # Convertir payload de partes/configuración al formato oficial google-genai
+        sdk_parts = []
+        for content in (payload.get("contents") or []):
+            for part in (content.get("parts") or []):
+                if "text" in part:
+                    sdk_parts.append(types.Part.from_text(text=part["text"]))
+                elif "inline_data" in part:
+                    inline = part["inline_data"]
+                    sdk_parts.append(
+                        types.Part.from_bytes(
+                            data=base64.b64decode(inline["data"]),
+                            mime_type=inline.get("mime_type", "image/jpeg"),
+                        )
+                    )
+
+        gen_cfg_raw = payload.get("generationConfig") or {}
+        cfg_kwargs = {}
+        if "temperature" in gen_cfg_raw:
+            cfg_kwargs["temperature"] = gen_cfg_raw["temperature"]
+        if "responseMimeType" in gen_cfg_raw:
+            cfg_kwargs["response_mime_type"] = gen_cfg_raw["responseMimeType"]
+        gen_config = types.GenerateContentConfig(**cfg_kwargs) if cfg_kwargs else None
 
         for item in tiers:
             api_key = item["key"]
             tier_label = item["tier"]
+            try:
+                client = genai.Client(api_key=api_key, http_options={"timeout": timeout * 1000})
+            except Exception:
+                continue
+
             for model_name in candidate_models:
+                clean_model = model_name.replace("models/", "") if isinstance(model_name, str) else model_name
                 try:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={api_key}"
-                    req = urllib.request.Request(
-                        url,
-                        data=json.dumps(payload).encode("utf-8"),
-                        headers={"Content-Type": "application/json"}
+                    response = client.models.generate_content(
+                        model=clean_model,
+                        contents=sdk_parts,
+                        config=gen_config,
                     )
-                    with urllib.request.urlopen(req, timeout=timeout) as res:
-                        resp_data = json.loads(res.read().decode("utf-8"))
-                        candidates = resp_data.get("candidates", [])
-                        if candidates and "content" in candidates[0]:
-                            parts = candidates[0]["content"].get("parts", [])
-                            if parts and "text" in parts[0]:
-                                text_resp = parts[0]["text"].strip()
-                                if text_resp:
-                                    return text_resp
-                except urllib.error.HTTPError as m_err:
-                    if m_err.code == 403:
+                    text_resp = (getattr(response, "text", None) or "").strip()
+                    if text_resp:
+                        return text_resp
+                except Exception as m_err:
+                    err_str = str(m_err)
+                    if "403" in err_str or "PERMISSION_DENIED" in err_str or "API_KEY_INVALID" in err_str:
                         try:
-                            print(f"[OCR Failover] Llave ({tier_label}) sin permiso/inválida (HTTP {m_err.code}). Conmutando al siguiente nivel...")
+                            print(f"[OCR Failover] Llave ({tier_label}) sin permiso/inválida. Conmutando al siguiente nivel...")
                         except Exception:
                             pass
                         break
-                    if m_err.code == 429:
+                    if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
                         try:
-                            print(f"[OCR Failover] Modelo {model_name} saturado (HTTP 429) en llave ({tier_label}). Probando siguiente modelo...")
+                            print(f"[OCR Failover] Modelo {clean_model} saturado (429) en llave ({tier_label}). Probando siguiente modelo...")
                         except Exception:
                             pass
                         continue
-                    continue
-                except Exception:
                     continue
 
         return None

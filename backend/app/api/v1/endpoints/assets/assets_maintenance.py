@@ -20,7 +20,8 @@ router = APIRouter(dependencies=[Depends(get_current_active_user)])
 def record_asset_maintenance(
     asset_id: int,
     maint_in: AssetMaintenanceInput,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ):
     asset = db.query(Asset).filter(Asset.id == asset_id).first()
     if not asset:
@@ -48,7 +49,7 @@ def record_asset_maintenance(
 
     # Registrar auditoría de mantenimiento
     audit = AuditLog(
-        username="almacen",
+        username=current_user.username,
         module="mantenimiento_flota",
         action="registrar_servicio_vehicular",
         details=f"Mantenimiento {maint_in.maintenance_type.upper()} registrado para [{asset.asset_code}] {asset.name} a los {current_km:,.0f} Km por '{maint_in.technician_or_workshop}': {maint_in.description}"

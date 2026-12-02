@@ -1039,7 +1039,13 @@ class AdminAuthProjectDelete(BaseModel):
 
 @router.delete("/{project_id}")
 @router.post("/{project_id}/delete")
-def delete_project(project_id: int, req: Optional[AdminAuthProjectDelete] = None, admin_password: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def delete_project(
+    project_id: int,
+    req: Optional[AdminAuthProjectDelete] = None,
+    admin_password: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     pwd = (req.admin_password if req else None) or admin_password
     reason = (req.reason if req else None) or "Inactivación de obra solicitada por Administrador"
 
@@ -1071,7 +1077,7 @@ def delete_project(project_id: int, req: Optional[AdminAuthProjectDelete] = None
 
     spent_now = round(sum(e.amount_usd for e in proj.expenses if e.status == 'aprobado'), 2) if proj.expenses else 0.0
     audit = AuditLog(
-        username="director",
+        username=current_user.username,
         module="proyectos",
         action="inactivar_proyecto",
         details=f"INACTIVACIÓN DE OBRA [{proj.code}] '{proj.name}' (Cliente: {proj.client_name}). Motivo: {reason}. Costo acumulado al cierre: ${spent_now:,.2f} USD."

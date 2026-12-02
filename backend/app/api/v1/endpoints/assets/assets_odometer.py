@@ -95,7 +95,12 @@ def is_authorized_director_pass(db: Session, password: str) -> bool:
 
 
 @router.post("/{asset_id}/calibrate-odometer")
-def calibrate_asset_odometer(asset_id: int, req: CalibrateOdometerInput, db: Session = Depends(get_db)):
+def calibrate_asset_odometer(
+    asset_id: int,
+    req: CalibrateOdometerInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     """
     Permite al Director General o Administrador resetear/calibrar libremente el odómetro
     de un vehículo específico mediante confirmación de clave de Director.
@@ -126,7 +131,7 @@ def calibrate_asset_odometer(asset_id: int, req: CalibrateOdometerInput, db: Ses
         traffic_light = "AMARILLO_PROXIMO"
 
     log = AuditLog(
-        username="director",
+        username=current_user.username,
         module="flota",
         action="calibracion_odometro_director",
         details=f"Odómetro de [{asset.asset_code}] {asset.name} calibrado por Dirección a {new_odo:,.0f} km. Semáforo: {traffic_light}. Nota: {req.notes}"
@@ -145,7 +150,11 @@ def calibrate_asset_odometer(asset_id: int, req: CalibrateOdometerInput, db: Ses
 
 
 @router.post("/calibrate-all-odometers")
-def calibrate_all_odometers(req: BulkCalibrateOdometerInput, db: Session = Depends(get_db)):
+def calibrate_all_odometers(
+    req: BulkCalibrateOdometerInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
     """
     Permite al Director General resetear simultáneamente todos los vehículos de la flota
     a un kilometraje base (ej: 0.0 Km) mediante confirmación de clave de Director.
@@ -164,7 +173,7 @@ def calibrate_all_odometers(req: BulkCalibrateOdometerInput, db: Session = Depen
         count += 1
 
     log = AuditLog(
-        username="director",
+        username=current_user.username,
         module="flota",
         action="calibracion_masiva_odometros",
         details=f"Dirección General calibró {count} vehículos a {target_val:,.0f} km. Nota: {req.notes}"

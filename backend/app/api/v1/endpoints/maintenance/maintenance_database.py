@@ -34,7 +34,11 @@ from .maintenance_common import ResetCleanSlateInput
 router = APIRouter(dependencies=[Depends(get_current_active_user)])
 
 @router.post("/reset-to-clean-slate")
-def reset_to_clean_slate(input_data: ResetCleanSlateInput, db: Session = Depends(get_db)):
+def reset_to_clean_slate(
+    input_data: ResetCleanSlateInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     director = db.query(User).filter(User.username == "director").first()
     authorized = False
     if director and verify_password(input_data.director_password, director.hashed_password):
@@ -163,7 +167,7 @@ def reset_to_clean_slate(input_data: ResetCleanSlateInput, db: Session = Depends
 
     # 6. Registrar auditoría
     audit = AuditLog(
-        username="director",
+        username=current_user.username,
         module="seguridad",
         action="reset_puesta_a_cero",
         details="Puesta a Cero ejecutada por Director General: Todos los registros de prueba e impurezas fueron purgados. Base de datos 100% limpia y catálogo de 916 activos y 15 trabajadores sincronizado."
@@ -463,7 +467,7 @@ def seed_master_demo(db: Session = Depends(get_db), current_user: User = Depends
 
         # 8. Auditoría
         audit = AuditLog(
-            username="director",
+            username=current_user.username,
             module="sistema",
             action="inicializar_escenario_demo_maestro",
             details="Escenario Maestro de Demostración inicializado con éxito: Obra Externa Polar (PRJ-2026-001) + Servicio Taller Pirelli (SRV-2026-001) + Guía de Despacho de Almacén + Comprobante OCR pendiente en buzón."

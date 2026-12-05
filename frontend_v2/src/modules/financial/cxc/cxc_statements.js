@@ -439,6 +439,7 @@ function renderClientAccountStatementPreview() {
     const container = document.getElementById("modalPrintPreviewContent");
     if (container) {
         container.innerHTML = printHtml;
+        container.dataset.skipHeaderBanner = 'true';
         const titleEl = document.getElementById("previewModalTitle");
         if (titleEl) {
             titleEl.innerText = isFiniquito

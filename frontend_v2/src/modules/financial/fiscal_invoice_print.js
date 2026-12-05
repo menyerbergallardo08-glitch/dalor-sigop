@@ -21,6 +21,11 @@ function formatBsNumber(num) {
 }
 
 async function printOfficialFiscalInvoice(receivableId, initialMode = 'digital') {
+    // Abrir ventana de forma síncrona con el toque del usuario (evita bloqueo en Safari iOS / Android Chrome)
+    const printWin = window.open('', '_blank');
+    if (printWin) {
+        printWin.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Cargando Factura DALOR...</title></head><body style="font-family:sans-serif;padding:30px;color:#475569;">Cargando factura oficial...</body></html>');
+    }
     try {
         const res = await authFetch(`${API_BASE}/financial/cxc/${receivableId}/fiscal-invoice-data`);
         if (!res.ok) {
@@ -39,7 +44,6 @@ async function printOfficialFiscalInvoice(receivableId, initialMode = 'digital')
         }
         apiBaseFull = apiBaseFull.replace(/\/+$/, '');
 
-        const printWin = window.open('', '_blank');
         if (!printWin) {
             alert('Por favor habilita las ventanas emergentes (pop-ups) en tu navegador para ver e imprimir la factura.');
             return;
@@ -908,6 +912,7 @@ async function printOfficialFiscalInvoice(receivableId, initialMode = 'digital')
         printWin.document.close();
 
     } catch (e) {
+        if (printWin && !printWin.closed) printWin.close();
         console.error("Error al generar factura fiscal en forma libre:", e);
         alert("Error al cargar la factura fiscal: " + e.message);
     }

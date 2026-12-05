@@ -4,22 +4,35 @@
  * Utilidades de impresión y renderizado de iframe fiscal/corporativo
  */
 
+function isMobileOrStandalonePrintEnv() {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isTouchMobile =
+        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone =
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        window.navigator.standalone === true;
+    return isTouchMobile || isStandalone;
+}
+
+function openMobileSafePrintModal(sheetHtml, docTitle = 'Documento DALOR', options = {}) {
+    const container = document.getElementById('modalPrintPreviewContent');
+    if (!container) return false;
+    container.innerHTML = sheetHtml;
+    container.dataset.skipHeaderBanner = options.skipHeaderBanner ? 'true' : 'false';
+    const titleEl = document.getElementById('previewModalTitle');
+    if (titleEl) titleEl.innerText = docTitle;
+    if (typeof window.openModal === 'function') {
+        window.openModal('modalPrintPreview');
+    } else {
+        document.getElementById('modalPrintPreview')?.classList.remove('hidden');
+    }
+    return true;
+}
+
 // 🛠️ FUNCIONES UNIVERSALES DE UTILIDAD & ORDENAMIENTO NUMÉRICO JERÁRQUICO
 function printElementHtml(elementOrHtml, docTitle = 'Documento DALOR', options = {}) {
-    let iframe = document.getElementById('dalor_print_iframe');
-    if (!iframe) {
-        iframe = document.createElement('iframe');
-        iframe.id = 'dalor_print_iframe';
-        iframe.style.position = 'fixed';
-        iframe.style.right = '0';
-        iframe.style.bottom = '0';
-        iframe.style.width = '0';
-        iframe.style.height = '0';
-        iframe.style.border = '0';
-        iframe.style.visibility = 'hidden';
-        document.body.appendChild(iframe);
-    }
-
     const titleLower = String(docTitle || '').toLowerCase();
     const isLandscape = (options && options.orientation === 'landscape') ||
                         (options && options.landscape) ||
@@ -28,13 +41,18 @@ function printElementHtml(elementOrHtml, docTitle = 'Documento DALOR', options =
                         titleLower.includes('ventas') ||
                         titleLower.includes('matriz');
 
+    const skipHeaderBanner = Boolean(
+        (options && options.skipHeaderBanner) ||
+        (elementOrHtml && elementOrHtml.dataset && elementOrHtml.dataset.skipHeaderBanner === 'true')
+    );
+
     let contentHtml = '';
     if (typeof elementOrHtml === 'string') {
         contentHtml = elementOrHtml;
     } else if (elementOrHtml && elementOrHtml.nodeType) {
         const clone = elementOrHtml.cloneNode(true);
         // Eliminar botones y elementos marcados como no imprimibles
-        clone.querySelectorAll('.no-print, button, input[type="button"], input[type="submit"]').forEach(el => el.remove());
+        clone.querySelectorAll('.no-print, button, input[type="button"], input[type="submit"], script').forEach(el => el.remove());
 
         // Desactivar contenedores con scroll para que la tabla imprima completa
         clone.querySelectorAll('.table-wrapper, div').forEach(el => {
@@ -68,7 +86,7 @@ function printElementHtml(elementOrHtml, docTitle = 'Documento DALOR', options =
         contentHtml = clone.innerHTML;
     }
 
-    const headerBanner = `
+    const headerBanner = skipHeaderBanner ? '' : `
         <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 8px; border-bottom: 2px solid #002B49; padding-bottom: 4px;">
             <div>
                 <h1 style="margin: 0; font-size: ${isLandscape ? '13px' : '15px'}; font-weight: 900; color: #002B49; letter-spacing: -0.2px;">METALMECÁNICA DALOR, C.A.</h1>
@@ -80,6 +98,97 @@ function printElementHtml(elementOrHtml, docTitle = 'Documento DALOR', options =
             </div>
         </div>
     `;
+
+    // 📱 MODO MÓVIL / SAFARI iOS / ANDROID / PWA:
+    // Safari iOS y Android Chrome bloquean o imprimen en blanco los <iframe> ocultos 0x0.
+    // Montamos el documento directamente en el body solo para @media print y llamamos window.print() síncrono.
+    if (isMobileOrStandalonePrintEnv() || (options && options.forceNativePrint)) {
+        const oldRoot = document.getElementById('dalor_mobile_print_root');
+        if (oldRoot) oldRoot.remove();
+        const oldStyle = document.getElementById('dalor_mobile_print_style');
+        if (oldStyle) oldStyle.remove();
+
+        const printRoot = document.createElement('div');
+        printRoot.id = 'dalor_mobile_print_root';
+        printRoot.innerHTML = `${headerBanner}${contentHtml}`;
+
+        const printStyle = document.createElement('style');
+        printStyle.id = 'dalor_mobile_print_style';
+        printStyle.textContent = `
+            #dalor_mobile_print_root { display: none; }
+            @media print {
+                @page {
+                    size: ${isLandscape ? 'letter landscape' : 'letter portrait'};
+                    margin: ${isLandscape ? '5mm' : '8mm 10mm'};
+                }
+                html, body {
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    background: #ffffff !important;
+                    height: auto !important;
+                    overflow: visible !important;
+                    -webkit-print-color-adjust: exact !important;
+                    print-color-adjust: exact !important;
+                }
+                body > *:not(#dalor_mobile_print_root) {
+                    display: none !important;
+                }
+                #dalor_mobile_print_root {
+                    display: block !important;
+                    position: static !important;
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    background: #ffffff !important;
+                    color: #0f172a !important;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
+                }
+                #dalor_mobile_print_root .no-print { display: none !important; }
+                #dalor_mobile_print_root table {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    border-collapse: collapse !important;
+                    page-break-inside: auto;
+                }
+                #dalor_mobile_print_root tr { page-break-inside: avoid; break-inside: avoid; }
+                #dalor_mobile_print_root thead { display: table-header-group; }
+            }
+        `;
+
+        document.head.appendChild(printStyle);
+        document.body.appendChild(printRoot);
+
+        const prevTitle = document.title;
+        document.title = docTitle || prevTitle;
+
+        const cleanup = () => {
+            document.title = prevTitle;
+            const r = document.getElementById('dalor_mobile_print_root');
+            if (r) r.remove();
+            const s = document.getElementById('dalor_mobile_print_style');
+            if (s) s.remove();
+        };
+
+        window.addEventListener('afterprint', cleanup, { once: true });
+        setTimeout(cleanup, 60000);
+        window.print();
+        return;
+    }
+
+    let iframe = document.getElementById('dalor_print_iframe');
+    if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'dalor_print_iframe';
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.style.visibility = 'hidden';
+        document.body.appendChild(iframe);
+    }
 
     const doc = iframe.contentWindow.document;
     doc.open();
@@ -217,6 +326,8 @@ function printElementHtml(elementOrHtml, docTitle = 'Documento DALOR', options =
 
 if (typeof window !== 'undefined') {
     window.printElementHtml = printElementHtml;
+    window.isMobileOrStandalonePrintEnv = isMobileOrStandalonePrintEnv;
+    window.openMobileSafePrintModal = openMobileSafePrintModal;
 }
 
-export { printElementHtml };
+export { printElementHtml, isMobileOrStandalonePrintEnv, openMobileSafePrintModal };

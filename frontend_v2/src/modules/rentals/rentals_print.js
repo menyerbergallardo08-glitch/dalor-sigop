@@ -19,6 +19,11 @@ function authFetch(url, options = {}) {
 }
 
 export async function printRentalDeliveryNote(rentalId) {
+    const isMobile = typeof window.isMobileOrStandalonePrintEnv === 'function' && window.isMobileOrStandalonePrintEnv();
+    let printWin = null;
+    if (!isMobile) {
+        printWin = window.open('', '_blank');
+    }
     try {
         const token = window.authToken || localStorage.getItem('dalor_token') || null;
         const res = await authFetch(`${API_BASE}/rentals/${rentalId}/delivery-note`, {
@@ -133,11 +138,35 @@ export async function printRentalDeliveryNote(rentalId) {
             </div>
         `;
 
-        const printWin = window.open('', '_blank');
+        const rentalDocTitle = `${g.guide_number} - Guía Oficial Metalmecánica Dalor C.A.`;
+        const responsiveRentalHtml = `
+            <style>
+                @media screen and (max-width: 640px) {
+                    .rental-print-wrap { padding: 10px !important; }
+                    .rental-print-wrap > div:first-child { flex-direction: column !important; gap: 10px !important; }
+                    .rental-print-wrap table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+                }
+            </style>
+            <div class="rental-print-wrap">${sheetHtml}</div>
+        `;
+
+        if (isMobile || !printWin) {
+            if (typeof window.openMobileSafePrintModal === 'function') {
+                window.openMobileSafePrintModal(responsiveRentalHtml, rentalDocTitle, { skipHeaderBanner: true });
+                return;
+            }
+            alert('Por favor habilita las ventanas emergentes para imprimir el documento.');
+            return;
+        }
+
+        printWin.document.open();
         printWin.document.write(`
-            <html>
+            <!DOCTYPE html>
+            <html lang="es">
                 <head>
-                    <title>${g.guide_number} - Guía Oficial Metalmecánica Dalor C.A.</title>
+                    <meta charset="UTF-8">
+                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                    <title>${rentalDocTitle}</title>
                     <style>
                         body { margin: 0; padding: 20px; background: #f8fafc; font-family: sans-serif; }
                         @media print {
@@ -147,7 +176,7 @@ export async function printRentalDeliveryNote(rentalId) {
                     </style>
                 </head>
                 <body>
-                    ${sheetHtml}
+                    ${responsiveRentalHtml}
                     <script>
                         window.onload = function() { window.print(); }
                     </script>
@@ -156,6 +185,7 @@ export async function printRentalDeliveryNote(rentalId) {
         `);
         printWin.document.close();
     } catch (e) {
+        if (printWin && !printWin.closed) printWin.close();
         alert("Error al generar guía de entrega: " + e.message);
     }
 }
